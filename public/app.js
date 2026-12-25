@@ -118,7 +118,7 @@ const person = p => ({ peer: p.peer, me: p.sameTab, nick: str(p.presence.nick, 1
 const crew = () => people(N.r).filter(p => p.presence.t).map(person).sort((a, b) => b.host - a.host || a.t - b.t || (a.peer < b.peer ? -1 : 1));
 function clean(c) { // settings come from another player's page, so check every field
   if (!c || typeof c !== 'object') return null; const b = base();
-  return { name: str(c.name, 24, 'Race lobby'), track: int(c.track, 0, TRACKS.length - 1, 0), laps: int(c.laps, 1, 7, 3), bots: int(c.bots, 0, 7, b.bots), skill: int(c.skill, 0, 2, 1), open: c.open !== false, phase: c.phase === 'race' ? 'race' : 'lobby', rid: str(c.rid, 12, null),
+  return { name: str(c.name, 24, 'Race lobby'), track: int(c.track, 0, TRACKS.length - 1, 0), laps: int(c.laps, 1, 7, 3), bots: int(c.bots, 0, 7, b.bots), skill: int(c.skill, 0, 2, 1), open: c.open !== false, phase: c.phase === 'race' ? 'race' : 'lobby', rid: str(c.rid, 12, null), at: Number.isFinite(c.at) ? c.at : 0,
     grid: Array.isArray(c.grid) ? c.grid.filter(g => typeof g === 'string').slice(0, 8) : [], res: Array.isArray(c.res) ? c.res.slice(0, 8).map(r => ({ n: str(r?.n, 14, 'Driver'), t: Number(r?.t) || 0, c: int(r?.c, 0, 7, 0) })) : [] };
 }
 const quiet = p => p?.catch?.(() => {});
@@ -163,7 +163,10 @@ function onCfg() {
   else if (c.phase === 'lobby' && playing === 'online') { attract(); $('side').scrollTop = 0; paint(); }
   else if (!playing && E.track !== c.track) attract();
 }
+/* seconds since this race's shared start, or null to fall back to this page's own countdown */
+const raceClock = () => { const now = playing === 'online' && N.at ? N.room.now() : null; return now === null ? null : (now - N.at) / 1000; };
 function beginOnline(c, mine) {
+  const now = N.room.now(); N.at = now !== null && c.at && c.at - now < 10000 ? c.at : 0; // ignore a start time that is missing or far off
   const cr = Object.fromEntries(crew().map(p => [p.peer, p])), used = Object.values(cr).map(p => p.color), bt = bots(7, used);
   const grid = c.grid.map(id => /^b\d$/.test(id) ? bt[+id[1]] : id === mine ? { id, name: me.nick, color: me.color, body: me.body, kind: 'me' } : { id, name: cr[id]?.nick || 'Driver', color: cr[id]?.color || 0, body: cr[id]?.body || 0, kind: 'remote' }).filter(Boolean);
   playing = 'online'; E.simBots = N.host; myCard({ rdy: false, g: null, b: null }); startRace({ track: c.track, laps: c.laps, skill: c.skill, grid }); E.views = [view(E.cars.find(q => q.id === mine))]; makeHuds(); showPlay(true); syncCars();
@@ -179,7 +182,7 @@ function publish(now) {
   if (playing !== 'online' || !N.r || now - sent < 66 || E.mode === 'count') return; sent = now; const c = E.views[0].car, m = { g: { r: N.rid, s: packCar(c), ft: c.ft } };
   if (N.host) { const b = E.cars.filter(q => q.kind === 'bot'); if (b.length) m.b = { r: N.rid, a: b.map(q => [q.id, packCar(q), q.ft]) }; } quiet(N.r.presence(m));
 }
-function startOnline() { const hu = crew().slice(0, 8).map(p => p.peer), g = [...hu, ...BOTS.slice(0, Math.min(N.cfg.bots, 8 - hu.length)).map((_, i) => 'b' + i)]; for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; } setCfg({ phase: 'race', rid: Math.random().toString(36).slice(2, 10), grid: g, res: [] }); }
+function startOnline() { const hu = crew().slice(0, 8).map(p => p.peer), g = [...hu, ...BOTS.slice(0, Math.min(N.cfg.bots, 8 - hu.length)).map((_, i) => 'b' + i)]; for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; } const now = N.room.now(); setCfg({ phase: 'race', at: now === null ? 0 : Math.round(now + 4000), rid: Math.random().toString(36).slice(2, 10), grid: g, res: [] }); }
 function onGlobal() {
   const mine = myPeer(); for (const p of people(N.room)) { const v = p.presence.inv; if (p.sameTab || !v || !Array.isArray(v.to) || !v.to.includes(mine) || !CODE.test(v.c) || N.code === v.c && N.r) continue; const key = p.peer + v.c; if (N.said.has(key) || playing) continue; N.said.add(key); toast(str(p.presence.nick, 14, 'Someone') + ' invited you to ' + str(v.n, 24, 'a race'), ['Join', () => join(v.c)], ['Not now', () => {}]); Snd.beep(660, .3); }
   paint();
@@ -241,9 +244,9 @@ let last = performance.now(), W = 0, H = 0;
 function layout() { const w = innerWidth, hh = innerHeight; if (w !== W || hh !== H) { W = w; H = hh; ren.setSize(W, H, false); } if (E.views.length === 2) { if (W / H > 1.5) { E.views[0].rect = [0, 0, W / 2 - 2, H]; E.views[1].rect = [W / 2 + 2, 0, W / 2 - 2, H]; } else { E.views[0].rect = [0, 0, W, H / 2 - 2]; E.views[1].rect = [0, H / 2 + 2, W, H / 2 - 2]; } } else if (E.views[0]) E.views[0].rect = [0, 0, W, H]; }
 function frame(now) {
   if (!window.__still) requestAnimationFrame(frame); const dt = Math.min(.1, (now - last) / 1000); last = now; if (dt <= 0) return;
-  layout(); advance(dt, .12); render(dt, now, W, H, W > 820 ? [.18, .02] : [0, H > W ? .2 : 0]); if (playing) { drawHuds(now); publish(now); Snd.engine(E.views[0].car); } else Snd.engine(null);
+  layout(); advance(dt, .12, raceClock()); render(dt, now, W, H, W > 820 ? [.18, .02] : [0, H > W ? .2 : 0]); if (playing) { drawHuds(now); publish(now); Snd.engine(E.views[0].car); } else Snd.engine(null);
 }
-setInterval(() => { tick(); if (N.r) announce(); if (document.hidden && playing === 'online') { const now = performance.now(); advance((now - last) / 1000, 1.5); last = now; publish(now); } }, 500);
+setInterval(() => { tick(); if (N.r) announce(); if (document.hidden && playing === 'online') { const now = performance.now(); advance((now - last) / 1000, 1.5, raceClock()); last = now; publish(now); } }, 500);
 try { initEngine($('gl')); garage(); attract(); paint(); requestAnimationFrame(t => { last = t - 16; frame(t); }); connect(); }
 catch (e) { console.error(e); $('stat').textContent = 'This browser can’t show 3D graphics (WebGL), which the game needs.'; }
 window.__g = { E, N, me };

@@ -32,6 +32,7 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     const now = Date.now(); ws.budget = Math.min(120, ws.budget + (now - ws.at) * .06); ws.at = now; if (--ws.budget < 0) return; // about 60 messages a second
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m && typeof m.ping === 'number') return say(ws, { pong: m.ping, now: Date.now() }); // lets browsers agree on one clock
     if (!m || typeof m.n !== 'string' || !/^(all|race-[a-z0-9]{4})$/.test(m.n)) return;
     if (m.bye) return exit(ws, m.n);
     if (!m.p || typeof m.p !== 'object' || Array.isArray(m.p)) return;

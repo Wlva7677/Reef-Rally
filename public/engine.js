@@ -342,7 +342,13 @@ const packCar = c => [+c.x.toFixed(2), +c.z.toFixed(2), +c.a.toFixed(3), +c.v.to
 function takeOver(c) { // this page starts simulating a computer car it was only watching
   c.m = c.a; const n = E.world.path.n; c.w = Math.round(c.prog); c.i = ((c.w % n) + n) % n; c.net = null;
 }
-function advance(dt, cap) { if (E.paused) return; E.acc = Math.min(E.acc + dt, cap); while (E.acc >= STEP) { simStep(); E.acc -= STEP; } }
+/* clock: seconds since the shared start (negative before it), or null when this page keeps its own time.
+   A page that stalls loses driving time, but its race clock still catches up. */
+function advance(dt, cap, clock = null) {
+  if (E.paused) return; E.acc = Math.min(E.acc + dt, cap);
+  if (clock !== null) E.t = E.mode === 'count' ? Math.min(clock - E.acc, -STEP / 2) : clock - E.acc;
+  while (E.acc >= STEP) { simStep(); E.acc -= STEP; }
+}
 const ranking = () => E.cars.filter(c => !c.gone).sort((a, b) => a.ft && b.ft ? a.ft - b.ft : a.ft ? -1 : b.ft ? 1 : b.prog - a.prog);
 
 let pi = 0;
